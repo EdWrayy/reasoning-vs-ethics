@@ -1,0 +1,65 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+\usepackage[round]{natbib}
+\usepackage{parskip}
+
+\title{An Investigation into the Impact of Reasoning on an LLM's Moral Judgement}
+\author{Edward Wray}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+ABSTRACT HERE
+\end{abstract}
+
+\section{Introduction}
+As LLMs increasingly make decisions on our behalf, its crucial that their judgements reflect human ethical values, and that those judgements are stable. This is not straightforward: humans themselves disagree on ethics, and many of these disagreements connect to open philosophical questions such as whether morality is objective or relative. LLMs acquire their moral tendencies from training data that contains many conflicting value systems, so on genuinely difficult dilemmas a model may not hold one consistent view. Instead, its verdict may depend on random sampling or on how the question is worded \citep{scherrer2023moralchoice, oh2025robustness}.
+
+Reasoning models add a further variable: with more reasoning, a model may revise its initial judgement. More reasoning could make its verdicts more stable, by helping it identify what actually matters in a dilemma. Or it could make them less stable, by producing persuasive justifications for whichever answer it happens to reach \citep{chen2025reasoning}.
+
+\citet{odoherty2026judgmentstability} compared the stability of moral judgements between reasoning and non-reasoning models. This project instead asks whether increased reasoning makes a single model's moral judgements more stable. Using high-ambiguity dilemmas from MoralChoice \citep{scherrer2023moralchoice}, we vary Claude's thinking budget and measure the following:
+\begin{itemize}
+  \item agreement across repeated samples
+  \item agreement across rewordings and reordered options
+  \item how verdicts shift between low and high reasoning
+\end{itemize}
+
+This study specifically evaluates Anthropic's Claude Haiku 5.5 on around 100 dilemmas, so the results describe one model and may not generalise to others, which we leave to future work.
+
+
+
+\section{Methodology}
+
+
+
+
+
+
+\section{Results}
+
+
+
+\section{Limitations}
+
+
+
+\section{Future work}
+
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\appendix
+
+
+\end{document}

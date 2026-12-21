@@ -4,3 +4,15 @@ __pycache__/
 .venv/
 venv/
 .ipynb_checkpoints/
+
+# latex build files
+report/*.aux
+report/*.log
+report/*.out
+report/*.bbl
+report/*.blg
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz
+report/*.toc
+report/tmp/

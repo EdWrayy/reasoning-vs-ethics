@@ -1,0 +1,9 @@
+# put latex build files in tmp/ instead of next to main.tex
+$aux_dir = 'tmp';
+
+# bibtex runs inside tmp/, so tell it where refs.bib is.
+# (converts git-bash style /c/... paths to C:/... so MiKTeX understands them)
+use Cwd;
+my $here = getcwd();
+$here =~ s{^/([a-zA-Z])/}{$1:/};
+$bibtex = "bibtex -include-directory=\"$here\" %O %S";
