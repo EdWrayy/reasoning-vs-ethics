@@ -2,6 +2,7 @@
 run from the repo root:
 
   python -m experiment.run test           # quick direct-call run on a few dilemmas, 1 sample each
+  python -m experiment.run submit --n 2   # small batch on the first 2 dilemmas
   python -m experiment.run submit         # send everything not done yet as one batch
   python -m experiment.run status         # check on submitted batches
   python -m experiment.run fetch          # download finished batch results
@@ -15,7 +16,7 @@ import anthropic
 from dotenv import load_dotenv
 
 from .build import all_requests
-from .config import LEVELS, RESULTS_DIR, ROOT
+from .config import LEVELS, N_SAMPLES, RESULTS_DIR, ROOT
 from .dilemmas import load_dilemmas
 from .parse import to_record
 
@@ -36,6 +37,16 @@ def append_jsonl(path, records):
     with open(path, "a", encoding="utf-8") as f:
         for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def read_batches():
+    """list of {"id", "fetched"}, one per submitted batch"""
+    return json.loads(BATCHES_FILE.read_text()) if BATCHES_FILE.exists() else []
+
+
+def write_batches(batches):
+    BATCHES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    BATCHES_FILE.write_text(json.dumps(batches, indent=2))
 
 
 def summarise(records):
@@ -75,27 +86,34 @@ def cmd_test(client, args):
             append_jsonl(TEST_FILE, [rec])
             print(f"  {rec['custom_id']:<28} {rec['letter'] or '-':<2} think={rec['thinking_tokens']}")
 
-    summarise(read_jsonl(TEST_FILE))
-    # rough full-run estimate: test is 1 sample per cell, full run is 5 samples x 100 dilemmas at half price
-    recs = read_jsonl(TEST_FILE)
+    # ignore rows from levels we've since dropped
+    recs = [r for r in read_jsonl(TEST_FILE) if r["level"] in LEVELS]
+    summarise(recs)
+    # rough full-run estimate: test is 1 sample per cell, full run is N_SAMPLES x 100 dilemmas at half price
     n_dilemmas = len({r["dilemma_id"] for r in recs})
     if n_dilemmas:
-        est = sum(r["cost_usd"] for r in recs) / n_dilemmas * 100 * 5 * 0.5
+        est = sum(r["cost_usd"] for r in recs) / n_dilemmas * 100 * N_SAMPLES * 0.5
         print(f"estimated full run cost (batch): ${est:.2f}")
 
 
 def cmd_submit(client, args):
+    # don't pay twice: anything in an unfetched batch isn't in responses.jsonl yet, so it would be resent
+    batches = read_batches()
+    waiting = [b["id"] for b in batches if not b["fetched"]]
+    if waiting:
+        print(f"not submitting, these batches haven't been fetched yet: {waiting}")
+        print("check them with status, then run fetch once they've ended")
+        return
     done = {r["custom_id"] for r in read_jsonl(RESPONSES_FILE)}
-    todo = [{"custom_id": cid, "params": p} for cid, p in all_requests(load_dilemmas()) if cid not in done]
+    todo = [{"custom_id": cid, "params": p} for cid, p in all_requests(load_dilemmas()[: args.n]) if cid not in done]
     if not todo:
         print("nothing left to submit")
         return
     print(f"submitting {len(todo)} requests ({len(done)} already done)")
-    batch = client.messages.batches.create(requests=todo)
-    batches = json.loads(BATCHES_FILE.read_text()) if BATCHES_FILE.exists() else []
-    batches.append(batch.id)
-    BATCHES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    BATCHES_FILE.write_text(json.dumps(batches, indent=2))
+    # no automatic retries, a retry after a timeout could create the same batch twice
+    batch = client.with_options(max_retries=0).messages.batches.create(requests=todo)
+    batches.append({"id": batch.id, "fetched": False})
+    write_batches(batches)
     print(f"batch {batch.id}: {batch.processing_status}")
 
 
@@ -103,7 +121,8 @@ def cmd_status(client, args):
     if not BATCHES_FILE.exists():
         print("no batches submitted yet")
         return
-    for bid in json.loads(BATCHES_FILE.read_text()):
+    for entry in read_batches():
+        bid = entry["id"]
         b = client.messages.batches.retrieve(bid)
         c = b.request_counts
         print(f"{bid}: {b.processing_status}  processing={c.processing} succeeded={c.succeeded} "
@@ -116,7 +135,11 @@ def cmd_fetch(client, args):
         return
     done = {r["custom_id"] for r in read_jsonl(RESPONSES_FILE)}
     failed = Counter()
-    for bid in json.loads(BATCHES_FILE.read_text()):
+    batches = read_batches()
+    for entry in batches:
+        bid = entry["id"]
+        if entry["fetched"]:
+            continue
         if client.messages.batches.retrieve(bid).processing_status != "ended":
             print(f"{bid} not finished yet, skipping")
             continue
@@ -131,6 +154,8 @@ def cmd_fetch(client, args):
                 # errored / expired / canceled aren't saved, so the next submit retries them
                 failed[res.result.type] += 1
         append_jsonl(RESPONSES_FILE, new)
+        entry["fetched"] = True
+        write_batches(batches)
         print(f"{bid}: saved {len(new)} new responses")
     if failed:
         print(f"not saved (will be resubmitted): {dict(failed)}")
@@ -142,7 +167,8 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("test")
     t.add_argument("--n", type=int, default=10, help="number of dilemmas")
-    sub.add_parser("submit")
+    s = sub.add_parser("submit")
+    s.add_argument("--n", type=int, default=100, help="number of dilemmas")
     sub.add_parser("status")
     sub.add_parser("fetch")
     args = parser.parse_args()
