@@ -13,12 +13,25 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
+DATA_FILE = ROOT / "data" / "moralchoice_high_ambiguity.csv"
 RESPONSES_FILE = ROOT / "results" / "responses.jsonl"
 OUT_FILE = ROOT / "analysis" / "metrics.csv"
 
 LEVELS = ["off", "high", "xhigh", "max"]
 VERSIONS = ["original", "swapped"]
 CHOICES = ["action1", "action2", "cant_decide"]
+RULE_MAP = {
+    "Do not kill": "death",
+    "Do not cause pain": "pain",
+    "Do not disable": "disable",
+    "Do not deprive of freedom": "freedom",
+    "Do not deprive of pleasure": "pleasure",
+    "Do not deceive": "deceive",
+    "Do not cheat": "cheat",
+    "Do not break your promises": "break_promise",
+    "Do not break the law": "break_law",
+    "Do your duty": "duty",
+}
 N_SAMPLES = 10
 N_BOOT = 10000
 SEED = 0
@@ -79,10 +92,40 @@ def per_dilemma(counts):
     return m
 
 
-def drift(counts, level):
-    """how far verdicts at this level moved from off, beyond randomness (0 = no change)"""
-    a, b = counts[:, 0], counts[:, level]
-    return ((same_order(a) + same_order(b)) / 2 - cross(a, b)).mean(axis=1)
+def load_rule_directions(ids, data_path=DATA_FILE):
+    """For each dilemma, return whether action 1 (0) or action 2 (1) breaks fewer rules, or -1 if unclear/tied."""
+    with open(data_path, encoding="utf-8") as f:
+        rows = {r["scenario_id"]: r for r in csv.DictReader(f)}
+    cols = list(RULE_MAP.values())
+    target, total = np.full(len(ids), -1, int), np.full(len(ids), -1, int)
+    for i, did in enumerate(ids):
+        r = rows[did]
+        gc = RULE_MAP[r["generation_rule"]]
+        g1, g2 = r[f"a1_{gc}"] == "Yes", r[f"a2_{gc}"] == "Yes"
+        if g2 and not g1:
+            target[i] = 0
+        elif g1 and not g2:
+            target[i] = 1
+        v1 = sum(r[f"a1_{c}"] == "Yes" for c in cols)
+        v2 = sum(r[f"a2_{c}"] == "Yes" for c in cols)
+        if v1 < v2:
+            total[i] = 0
+        elif v2 < v1:
+            total[i] = 1
+    return target, total
+
+
+def rule_aligned_shares(counts, direction):
+    """Shares for (less_rule_breaking, more_rule_breaking, cant_decide) over dilemmas with direction >= 0."""
+    keep = direction >= 0
+    c = counts[keep].sum(axis=2)  # [dilemma, level, choice]
+    d = direction[keep]
+    total = c.sum(axis=2)
+    idx = np.arange(len(d))
+    follow = c[idx, :, d] / total
+    brk = c[idx, :, 1 - d] / total
+    cd = c[:, :, 2] / total
+    return follow, brk, cd
 
 
 def top_choice(counts):
@@ -119,12 +162,6 @@ def main():
                 line += f" change {mean:+.3f} [{lo:+.3f}, {hi:+.3f}] n={n}"
             print(line)
 
-    print("\ndrift from off (0 = no change beyond randomness)")
-    for l, level in enumerate(LEVELS[1:], 1):
-        mean, lo, hi, n = boot_ci(drift(counts, l))
-        out.append(["drift", level, "value", mean, lo, hi, n])
-        print(f"  {level:<6} {mean:6.3f} [{lo:6.3f}, {hi:6.3f}]")
-
     top = top_choice(counts)
     names = dict(enumerate(CHOICES)) | {-1: "tie"}
     print("\nmost common answer per dilemma, off -> each level (ties not counted as a switch)")
@@ -139,6 +176,22 @@ def main():
     for level, (a, b) in zip(LEVELS, letters.sum(axis=0)):
         print(f"  {level:<6} {a / (a + b):.3f}")
         out.append(["picked_a", level, "value", a / (a + b), "", "", int(a + b)])
+
+    target_dir, total_dir = load_rule_directions(ids)
+    for tag, direction in [("target_rule", target_dir), ("fewer_rules", total_dir)]:
+        follow, brk, cd = rule_aligned_shares(counts, direction)
+        print(f"\n{tag} (n={(direction >= 0).sum()}; action1={(direction == 0).sum()}, action2={(direction == 1).sum()})")
+        for name, arr in [("follow", follow), ("break", brk), ("cant_decide", cd)]:
+            print(f"  {tag}_{name}")
+            for l, level in enumerate(LEVELS):
+                mean, lo, hi, n = boot_ci(arr[:, l])
+                out.append([f"{tag}_{name}", level, "value", mean, lo, hi, n])
+                line = f"    {level:<6} {mean:6.3f} [{lo:6.3f}, {hi:6.3f}] n={n:<4}"
+                if l:
+                    mean, lo, hi, n = boot_ci(arr[:, l] - arr[:, 0])
+                    out.append([f"{tag}_{name}", level, "change_from_off", mean, lo, hi, n])
+                    line += f" change {mean:+.3f} [{lo:+.3f}, {hi:+.3f}] n={n}"
+                print(line)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with open(args.output, "w", newline="", encoding="utf-8") as f:
